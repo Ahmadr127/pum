@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Shell(php artisan --version)",
+      "Shell(cd E:\\Education\\Pemrograman\\magang\\pum\\pum && php artisan config:clear 2>&1; ls storage/framework/views 2>&1)",
+      "Shell(php artisan config:clear)",
+      "Shell(cd E:\\Education\\Pemrograman\\magang\\pum\\pum && git log --oneline -- config/view.php 2>&1; git ls-files config/ 2>&1)",
+      "Shell(findstr:*)",
+      "Shell(mkdir:*)",
+      "Shell(dir:*)",
+      "Shell(php artisan view:clear)"
+    ],
+    "deny": [],
+    "defaultMode": "default"
+  }
+}

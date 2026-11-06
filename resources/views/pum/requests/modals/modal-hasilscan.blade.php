@@ -179,7 +179,7 @@ function hasilScanModal() {
 
             // Pre-fill form
             this.form.no_surat     = detail.no_surat || '';
-            this.form.request_date = detail.request_date || '';
+            this.form.request_date = detail.request_date || new Date().toISOString().slice(0, 10);
             this.form.amount       = detail.amount || '';
             this.form.description  = detail.description || '';
             this.form.submit_for_approval = false;

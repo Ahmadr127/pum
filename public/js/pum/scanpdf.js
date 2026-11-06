@@ -203,7 +203,7 @@ const PumPdfParser = {
         mei: '05', may: '05', juni: '06', jun: '06',
         juli: '07', jul: '07', agustus: '08', agu: '08', aug: '08',
         september: '09', sep: '09', oktober: '10', okt: '10', oct: '10',
-        november: '11', nov: '11', desember: '12', des: '12', dec: '12',
+        november: '11', nov: '11', nopember: '11', nop: '11', desember: '12', des: '12', dec: '12',
     },
 
     // ── Entry point ───────────────────────────────────────────────────────
@@ -327,7 +327,7 @@ const PumPdfParser = {
 
         /* Fallback: scan every line for a recognisable date */
         if (!result.request_date) {
-            const DRE = /\b(\d{1,2}\s+(?:Januari|Februari|Maret|April|Mei|Juni|Juli|Agustus|September|Oktober|November|Desember|Jan|Feb|Mar|Apr|Jun|Jul|Agu|Aug|Sep|Okt|Oct|Nov|Des)[a-z]*\.?\s+\d{4})\b/i;
+            const DRE = /\b(\d{1,2}\s+(?:Januari|Februari|Maret|April|Mei|Juni|Juli|Agustus|September|Oktober|November|Nopember|Desember|Jan|Feb|Mar|Apr|Jun|Jul|Agu|Aug|Sep|Okt|Oct|Nov|Nop|Des)[a-z]*\.?\s+\d{4})\b/i;
             for (const line of lines) {
                 const m = line.match(DRE);
                 if (m) { result.request_date = this.parseDate(m[1]); break; }
@@ -400,7 +400,7 @@ const PumPdfParser = {
         if (m) {
             const day = m[1].padStart(2, '0');
             const key = m[2].toLowerCase();
-            const mon = M[key] || M[key.slice(0, 3)] || '01';
+            const mon = M[key] || M[key.slice(0, 3)] || String(new Date().getMonth() + 1).padStart(2, '0');
             return `${m[3]}-${mon}-${day}`;
         }
         // "18/02/2026" or "18-02-2026"
