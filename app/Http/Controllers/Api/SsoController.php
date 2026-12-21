@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\OrganizationUnit;
+use App\Models\Role;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use App\Models\User;
 use Illuminate\Support\Str;
 
 class SsoController extends Controller
@@ -20,29 +22,27 @@ class SsoController extends Controller
             'access_token' => 'required|string',
         ]);
 
-        $ssoBaseUrl = env('SSO_BASE_URL', 'http://127.0.0.1:8000'); // the main-sso URL
+        $ssoBaseUrl = rtrim((string) config('services.sso.base_url', 'http://127.0.0.1:8000'), '/');
 
         try {
-            // Verify token with main-sso
             $response = Http::withToken($request->access_token)
-                ->get("{$ssoBaseUrl}/api/user");
+                ->acceptJson()
+                ->get($ssoBaseUrl . '/api/user');
 
             if ($response->failed()) {
                 return response()->json([
                     'status' => 'error',
                     'message' => 'Invalid SSO token or SSO server unreachable.',
-                    'details' => $response->body()
+                    'details' => $response->body(),
                 ], 401);
             }
 
             $ssoUser = $response->json();
-            // main-sso wraps data in {status, data: {...}}
             $ssoUserData = $ssoUser['data'] ?? $ssoUser;
 
-            // Validasi: NIK wajib ada
             if (empty($ssoUserData['nik'])) {
                 return response()->json([
-                    'status'  => 'error',
+                    'status' => 'error',
                     'message' => 'SSO user does not have a NIK. Cannot authenticate.',
                 ], 422);
             }
@@ -51,94 +51,96 @@ class SsoController extends Controller
             $name = trim((string) ($ssoUserData['name'] ?? 'User SSO'));
             $email = isset($ssoUserData['email']) ? trim((string) $ssoUserData['email']) : null;
             $username = isset($ssoUserData['username']) ? trim((string) $ssoUserData['username']) : null;
+            $ssoId = isset($ssoUserData['id']) ? (int) $ssoUserData['id'] : null;
+            $syncVersion = isset($ssoUserData['sync_version']) ? (int) $ssoUserData['sync_version'] : null;
 
-            // Permanent resolution strategy to avoid duplicate local users:
-            // 1) by nik (canonical), 2) fallback claim by email, 3) fallback claim by username.
-            $user = User::where('nik', $nik)->first();
-            $resolvedBy = 'nik';
+            // Cocokkan lokal: sso_id -> nik -> email -> username (termasuk soft-deleted)
+            $user = $ssoId ? User::withTrashed()->where('sso_id', $ssoId)->first() : null;
+            $user ??= User::withTrashed()->where('nik', $nik)->first();
+            $user ??= $email ? User::withTrashed()->where('email', $email)->first() : null;
+            $user ??= $username ? User::withTrashed()->where('username', $username)->first() : null;
 
-            if (!$user && $email) {
-                $user = User::where('email', $email)->first();
-                if ($user) {
-                    $resolvedBy = 'email';
+            $attributes = [
+                'sso_id' => $ssoId ?: $user?->sso_id,
+                'sso_sync_version' => $syncVersion ?? $user?->sso_sync_version,
+                'sso_synced_at' => now(),
+                'nik' => $nik,
+                'name' => $name,
+                'email' => $email ?: ($user->email ?? (Str::slug($nik) . '@sso.local')),
+                'username' => $username ?: ($user->username ?? $nik),
+            ];
+
+            $ssoPassword = $ssoUserData['password'] ?? null;
+            if (is_string($ssoPassword) && $ssoPassword !== '') {
+                $attributes['password'] = $ssoPassword;
+            }
+
+            // Role lokal: nama role SSO -> SSO_DEFAULT_ROLE -> role lokal yang sudah ada.
+            $candidates = array_filter([$ssoUserData['role']['name'] ?? null, config('services.sso.default_role')]);
+            foreach ($candidates as $candidate) {
+                $role = Role::whereRaw('LOWER(name) = ?', [strtolower((string) $candidate)])->first()
+                    ?? Role::whereRaw('LOWER(display_name) = ?', [strtolower((string) $candidate)])->first();
+                if ($role) {
+                    $attributes['role_id'] = $role->id;
+                    break;
                 }
             }
 
-            if (!$user && $username) {
-                $user = User::where('username', $username)->first();
-                if ($user) {
-                    $resolvedBy = 'username';
+            // Organization unit: /api/user hanya memberi {id, name, type} (id SSO != id lokal) -> resolve by name.
+            $unitName = $ssoUserData['organization_unit']['name'] ?? null;
+            if (is_string($unitName) && trim($unitName) !== '') {
+                $unit = OrganizationUnit::whereRaw('LOWER(name) = ?', [strtolower(trim($unitName))])->first()
+                    ?? OrganizationUnit::whereRaw('LOWER(code) = ?', [strtolower(trim($unitName))])->first();
+                if ($unit) {
+                    $attributes['organization_unit_id'] = $unit->id;
                 }
             }
 
             if ($user) {
-                // Bind legacy local account to current NIK so future logins are stable.
-                $user->update([
-                    'nik'      => $nik,
-                    'name'     => $name,
-                    'email'    => $email ?: $user->email,
-                    'username' => $username ?: $user->username,
-                ]);
+                if ($user->trashed()) {
+                    $user->restore();
+                }
+                $user->fill($attributes)->save();
             } else {
-                $resolvedBy = 'create';
-
-                // Buat user baru
-                $user = User::create([
-                    'nik'      => $nik,
-                    'name'     => $name,
-                    // users.email is required+unique; provide deterministic fallback if missing.
-                    'email'    => $email ?: ('sso+' . $nik . '@local.invalid'),
-                    'username' => $username ?: ('user_' . $nik),
-                    'password' => bcrypt(Str::random(32)),
-                ]);
+                $attributes['password'] = $attributes['password'] ?? bcrypt(Str::random(32));
+                $user = User::create($attributes);
             }
 
-            Log::info('SSO user resolution (pum)', [
-                'nik' => $nik,
-                'resolved_by' => $resolvedBy,
-                'user_id' => $user->id,
-                'email' => $user->email,
-                'username' => $user->username,
-            ]);
-
-            // Generate a local Sanctum token for the mobile app to use with pum API
             $token = $user->createToken('PUM API Token')->plainTextToken;
-
-            // Gather permissions for the user
-            $permissions = $user->role
-                ? $user->role->permissions->pluck('name')->toArray()
-                : [];
+            $permissions = $user->role ? $user->role->permissions->pluck('name')->toArray() : [];
 
             return response()->json([
-                'status'  => 'success',
+                'status' => 'success',
                 'message' => 'SSO Login successful',
-                'data'    => [
+                'data' => [
                     'user' => [
-                        'id'       => $user->id,
-                        'name'     => $user->name,
-                        'email'    => $user->email,
+                        'id' => $user->id,
+                        'name' => $user->name,
+                        'email' => $user->email,
                         'username' => $user->username,
-                        'nik'      => $user->nik,
-                        'role'     => $user->role?->name,
+                        'nik' => $user->nik ?? null,
+                        'role' => $user->role?->name,
+                        'organization_unit_id' => $user->organization_unit_id,
+                        'organization_unit_name' => $user->organizationUnit?->name,
                     ],
-                    'permissions'  => $permissions,
+                    'permissions' => $permissions,
                     'access_token' => $token,
-                    'token_type'   => 'Bearer',
-                ]
+                    'token_type' => 'Bearer',
+                ],
             ], 200);
-
         } catch (\GuzzleHttp\Exception\ConnectException $e) {
             return response()->json([
-                'status'  => 'error',
+                'status' => 'error',
                 'message' => 'SSO server is unreachable. Connection refused.',
-                'error'   => $e->getMessage(),
+                'error' => $e->getMessage(),
             ], 500);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
+            Log::error('SSO loginViaToken failed', ['message' => $e->getMessage()]);
+
             return response()->json([
-                'status'  => 'error',
+                'status' => 'error',
                 'message' => 'An error occurred during SSO authentication.',
-                'error'   => $e->getMessage(),
-                'trace'   => $e->getTraceAsString()
+                'error' => $e->getMessage(),
             ], 500);
         }
     }

@@ -4,6 +4,7 @@ namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
@@ -11,7 +12,7 @@ use Laravel\Sanctum\HasApiTokens;
 class User extends Authenticatable
 {
     /** @use HasFactory<\Database\Factories\UserFactory> */
-    use HasApiTokens, HasFactory, Notifiable;
+    use HasApiTokens, HasFactory, Notifiable, SoftDeletes;
 
     /**
      * The attributes that are mass assignable.
@@ -26,6 +27,9 @@ class User extends Authenticatable
         'role_id',
         'organization_unit_id',
         'nik',
+        'sso_id',
+        'sso_sync_version',
+        'sso_synced_at',
     ];
 
     /**
@@ -48,6 +52,8 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'sso_sync_version' => 'integer',
+            'sso_synced_at' => 'datetime',
         ];
     }
 
@@ -75,6 +81,10 @@ class User extends Authenticatable
 
     public function hasRole($role)
     {
+        if (! $this->role) {
+            return false;
+        }
+
         if (is_string($role)) {
             return $this->role->name === $role;
         }
@@ -83,7 +93,7 @@ class User extends Authenticatable
 
     public function hasPermission($permission)
     {
-        return $this->role->hasPermission($permission);
+        return $this->role?->hasPermission($permission) ?? false;
     }
 
     public function organizationUnit()
