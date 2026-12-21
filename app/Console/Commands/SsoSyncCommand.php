@@ -24,6 +24,28 @@ class SsoSyncCommand extends Command
 
     protected $description = 'Sinkronisasi user dua arah dengan SSO (POST /api/sync/reconcile)';
 
+    /**
+     * Kode/nama unit organisasi yang dikenal SSO (huruf besar).
+     * PUM punya 61 unit; hanya yang ada di SSO yang dipush.
+     */
+    protected const SSO_UNIT_IDENTIFIERS = [
+        'MUTU', 'PENMED', 'SDM', 'DIR', 'PTASP', 'PELMED', 'KEU', 'IT',
+        'AKPAJ', 'LEGAL', 'DIVKEP', 'SEKR', 'UMUM', 'MARK',
+    ];
+
+    /** Alias kode/nama unit PUM -> identifier SSO. */
+    protected const SSO_UNIT_ALIASES = [
+        'SEKRETARIA' => 'SEKR',
+        'SEKRETARIAT' => 'SEKR',
+        'KEUANGAN' => 'KEU',
+        'DIREKTUR' => 'DIR',
+        'DIREKTUR UTAMA' => 'DIR',
+        'DIRUT' => 'DIR',
+        'DEPARTEMEN KEPERAWATAN' => 'DIVKEP',
+        'DEPARTEMEN KEUANGAN' => 'KEU',
+        'DEPARTEMEN SEKRETARIS' => 'SEKR',
+    ];
+
     public function handle(): int
     {
         if (! config('services.sso.sync_enabled')) {
@@ -55,7 +77,7 @@ class SsoSyncCommand extends Command
 
         $locals = User::withTrashed()
             ->with(['role', 'organizationUnit'])
-            ->when($last, fn ($q) => $q->where('updated_at', '>=', $last))
+            ->when($last, fn ($q) => $q->where(fn ($w) => $w->where('updated_at', '>=', $last)->orWhereNull('sso_id')))
             ->orderBy('updated_at')
             ->limit((int) $this->option('limit'))
             ->get();
@@ -90,6 +112,8 @@ class SsoSyncCommand extends Command
         $body = $response->json();
         $results = $body['results'] ?? [];
         $conflicts = 0;
+        $failedAt = [];
+        $deferred = [];
 
         foreach ($results as $index => $result) {
             $local = $locals[$index] ?? null;
@@ -98,18 +122,32 @@ class SsoSyncCommand extends Command
             if ($status === 'conflict') {
                 $conflicts++;
                 Log::warning('sso:sync konflik', ['index' => $index, 'result' => $result]);
+
+                // Konflik sudah tercatat di SSO (satu baris per client+user, di-dedupe
+                // di server). JANGAN ubah data lokal maupun sso_sync_version di sini:
+                // keputusan ada di admin SSO. Setelah diputuskan, versi server naik
+                // dan snapshot hasil resolusi ikut ditarik pada siklus berikutnya.
+                //
+                // User yang konflik juga DIKECUALIKAN dari pull di bawah: kalau tidak,
+                // snapshot server akan menimpa perubahan lokal yang justru sedang
+                // dipersengketakan sebelum admin memutuskan.
+                if ($local && $local->sso_id) {
+                    $deferred[(int) $local->sso_id] = true;
+                }
                 continue;
             }
 
             if ($status !== 'succeeded' || ! $local || ! is_array($result['data'] ?? null)) {
                 if ($status === 'failed') {
                     Log::warning('sso:sync item gagal', ['index' => $index, 'result' => $result]);
+                    if ($local) {
+                        $failedAt[] = $local->updated_at;
+                    }
                 }
                 continue;
             }
 
-            // Terapkan snapshot hasil push (termasuk password/role dari SSO) agar tidak
-            // hanya menandai versi sebagai up-to-date tanpa menyimpan datanya.
+            // Terapkan snapshot hasil push agar data lokal sama dengan SSO.
             $snapshot = $result['data'];
             if (! $this->applyRemoteUser($snapshot)) {
                 // Fallback: minimal simpan marker sinkronisasi.
@@ -123,6 +161,12 @@ class SsoSyncCommand extends Command
 
         $applied = 0;
         foreach (($body['data'] ?? []) as $remote) {
+            // User yang push-nya berkonflik tidak boleh ditimpa snapshot server
+            // sebelum admin memutuskan resolusi di SSO.
+            if (isset($deferred[(int) ($remote['sso_id'] ?? 0)])) {
+                continue;
+            }
+
             if ($this->applyRemoteUser($remote)) {
                 $applied++;
             }
@@ -131,13 +175,26 @@ class SsoSyncCommand extends Command
         if (! empty($body['meta']['next_cursor'])) {
             Cache::put('sso_sync_cursor', $body['meta']['next_cursor']);
         }
-        Cache::put('sso_sync_last_at', now()->subMinutes(2)->toIso8601String());
+
+        // Jendela push berikutnya: normalnya now-2mnt, tapi bila ada item gagal,
+        // mundur ke updated_at item gagal tertua agar dicoba lagi (tidak hilang).
+        $nextLast = now()->subMinutes(2);
+        $failedAt = array_filter($failedAt);
+        if ($failedAt !== []) {
+            $oldest = min($failedAt);
+            $candidate = \Illuminate\Support\Carbon::parse($oldest)->subMinute();
+            if ($candidate->lt($nextLast)) {
+                $nextLast = $candidate;
+            }
+        }
+        Cache::put('sso_sync_last_at', $nextLast->toIso8601String());
 
         $this->components->info(sprintf(
-            'SSO sync selesai. push=%d, pull_diterapkan=%d, konflik=%d, has_more=%s',
+            'SSO sync selesai. push=%d, pull_diterapkan=%d, konflik=%d, gagal=%d, has_more=%s',
             count($push),
             $applied,
             $conflicts,
+            count($failedAt),
             ! empty($body['meta']['has_more']) ? 'ya' : 'tidak'
         ));
 
@@ -189,13 +246,38 @@ class SsoSyncCommand extends Command
                 'nik' => $user->nik,
                 'username' => $user->username,
                 'email' => $user->email,
-                // Password sengaja tidak dipush (SSO = source of truth untuk password).
-                // Password ditarik dari SSO lewat pull/snapshot.
-                'role' => $user->role?->name ?: $this->defaultRoleName(),
-                // PUM: kode organization_unit_id sebagai organization_unit.
-                'organization_unit' => $user->organizationUnit?->code,
+                // Password sengaja tidak dipush dari client: SSO = source of truth
+                // untuk password. Password ditarik dari SSO lewat pull/snapshot.
+                // Role sengaja tidak dipush: role dikelola lokal oleh PUM.
+                // Hanya unit yang dikenal SSO yang dipush (unit lokal PUM tidak dikenal).
+                'organization_unit' => $this->mapOrganizationUnitForSso($user->organizationUnit?->code, $user->organizationUnit?->name),
             ],
         ];
+    }
+
+    /**
+     * Petakan unit PUM ke identifier yang dikenal SSO; null bila tidak dikenal.
+     * Mengirim kode yang tidak dikenal SSO hanya membuat item gagal/diabaikan.
+     */
+    protected function mapOrganizationUnitForSso(?string $code, ?string $name = null): ?string
+    {
+        foreach ([$code, $name] as $candidate) {
+            if (! is_string($candidate) || trim($candidate) === '') {
+                continue;
+            }
+
+            $needle = strtoupper(trim($candidate));
+
+            if (isset(self::SSO_UNIT_ALIASES[$needle])) {
+                return self::SSO_UNIT_ALIASES[$needle];
+            }
+
+            if (in_array($needle, self::SSO_UNIT_IDENTIFIERS, true)) {
+                return $needle;
+            }
+        }
+
+        return null;
     }
 
     protected function applyRemoteUser(array $remote): bool
@@ -232,10 +314,8 @@ class SsoSyncCommand extends Command
             $attributes['password'] = $password;
         }
 
-        $roleId = $this->resolveRoleId($remote['role']['name'] ?? null, $local?->role_id);
-        if ($roleId) {
-            $attributes['role_id'] = $roleId;
-        }
+        // Role TIDAK diambil dari SSO: role dikelola lokal oleh PUM. User baru
+        // mendapat role default lokal; user lama mempertahankan role-nya.
 
         $unitId = $this->resolveOrganizationUnitId($remote, $local?->organization_unit_id);
         if ($unitId) {
@@ -247,7 +327,33 @@ class SsoSyncCommand extends Command
                 return false;
             }
 
+            // Cegah bentrok unique (username/email) bila ada user lokal yang belum
+            // ter-link (sso_id NULL). Adopsi baris itu; kalau ternyata milik user
+            // SSO lain, buat username unik agar tidak melempar UniqueConstraintViolation.
+            $conflict = User::withTrashed()->where('username', $attributes['username'])->first();
+            $conflict ??= ! empty($attributes['email']) ? User::withTrashed()->where('email', $attributes['email'])->first() : null;
+
+            if ($conflict && (empty($conflict->sso_id) || (int) $conflict->sso_id === (int) $ssoId)) {
+                $local = $conflict;
+                $local->fill($attributes);
+                if ($local->trashed()) {
+                    $local->restore();
+                }
+                // Role user lama dipertahankan; hanya user tanpa role yang diberi default.
+                if (empty($local->role_id)) {
+                    $local->role_id = $this->defaultRoleId();
+                }
+                $local->saveQuietly();
+
+                return true;
+            }
+
+            if ($conflict) {
+                $attributes['username'] = $attributes['username'] . '_sso_' . $ssoId;
+            }
+
             $attributes['password'] = $attributes['password'] ?? bcrypt(Str::random(32));
+            $attributes['role_id'] = $this->defaultRoleId();
             User::create($attributes);
 
             return true;
@@ -304,27 +410,21 @@ class SsoSyncCommand extends Command
         return is_string($name) && trim($name) !== '' ? trim($name) : null;
     }
 
-    protected function resolveRoleId(?string $remoteRoleName, $fallbackRoleId = null): ?int
+    /**
+     * Role default lokal untuk user baru hasil pull dari SSO.
+     * Role user lama tidak pernah diubah oleh sinkronisasi.
+     */
+    protected function defaultRoleId(): ?int
     {
-        $candidates = [];
+        $name = $this->defaultRoleName();
 
-        if (is_string($remoteRoleName) && trim($remoteRoleName) !== '') {
-            $candidates[] = trim($remoteRoleName);
+        if (! $name) {
+            return null;
         }
 
-        $default = $this->defaultRoleName();
-        if ($default) {
-            $candidates[] = $default;
-        }
+        $role = Role::whereRaw('LOWER(name) = ?', [strtolower($name)])->first()
+            ?? Role::whereRaw('LOWER(display_name) = ?', [strtolower($name)])->first();
 
-        foreach (array_unique($candidates) as $name) {
-            $role = Role::whereRaw('LOWER(name) = ?', [strtolower($name)])->first()
-                ?? Role::whereRaw('LOWER(display_name) = ?', [strtolower($name)])->first();
-            if ($role) {
-                return (int) $role->id;
-            }
-        }
-
-        return $fallbackRoleId ? (int) $fallbackRoleId : null;
+        return $role ? (int) $role->id : null;
     }
 }

@@ -116,15 +116,18 @@ $ssoCallback = function (Request $request) {
         $attributes['password'] = $ssoUser['password']; // hash dari SSO
     }
 
-    // Role: nama role SSO -> SSO_DEFAULT_ROLE -> role lokal yang sudah ada.
-    // Wajib terisi: hasPermission()/middleware permission di PUM mengasumsikan role ada.
-    $candidates = array_filter([$ssoUser['role']['name'] ?? null, config('services.sso.default_role')]);
-    foreach ($candidates as $candidate) {
-        $role = Role::whereRaw('LOWER(name) = ?', [strtolower((string) $candidate)])->first()
-            ?? Role::whereRaw('LOWER(display_name) = ?', [strtolower((string) $candidate)])->first();
-        if ($role) {
-            $attributes['role_id'] = $role->id;
-            break;
+    // Role TIDAK diambil dari SSO: role dikelola lokal oleh PUM.
+    // User baru mendapat role default lokal (SSO_DEFAULT_ROLE); user lama
+    // mempertahankan role-nya (K1: role tidak pernah disinkronkan).
+    if (! $localUser) {
+        $defaultRoleName = config('services.sso.default_role');
+        $defaultRole = null;
+        if (is_string($defaultRoleName) && trim($defaultRoleName) !== '') {
+            $defaultRole = Role::whereRaw('LOWER(name) = ?', [strtolower(trim($defaultRoleName))])->first()
+                ?? Role::whereRaw('LOWER(display_name) = ?', [strtolower(trim($defaultRoleName))])->first();
+        }
+        if ($defaultRole) {
+            $attributes['role_id'] = $defaultRole->id;
         }
     }
 

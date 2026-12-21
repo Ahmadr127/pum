@@ -75,14 +75,12 @@ class SsoController extends Controller
                 $attributes['password'] = $ssoPassword;
             }
 
-            // Role lokal: nama role SSO -> SSO_DEFAULT_ROLE -> role lokal yang sudah ada.
-            $candidates = array_filter([$ssoUserData['role']['name'] ?? null, config('services.sso.default_role')]);
-            foreach ($candidates as $candidate) {
-                $role = Role::whereRaw('LOWER(name) = ?', [strtolower((string) $candidate)])->first()
-                    ?? Role::whereRaw('LOWER(display_name) = ?', [strtolower((string) $candidate)])->first();
-                if ($role) {
-                    $attributes['role_id'] = $role->id;
-                    break;
+            // Role TIDAK diambil dari SSO: role dikelola lokal oleh PUM.
+            // User baru mendapat role default lokal; user lama mempertahankan role-nya.
+            if (! $user) {
+                $defaultRole = $this->defaultRole();
+                if ($defaultRole) {
+                    $attributes['role_id'] = $defaultRole->id;
                 }
             }
 
@@ -143,5 +141,23 @@ class SsoController extends Controller
                 'error' => $e->getMessage(),
             ], 500);
         }
+    }
+
+    /**
+     * Role default lokal untuk user baru hasil login SSO.
+     * Role user lama tidak pernah diubah oleh login SSO.
+     */
+    protected function defaultRole(): ?Role
+    {
+        $name = config('services.sso.default_role');
+
+        if (! is_string($name) || trim($name) === '') {
+            return null;
+        }
+
+        $name = trim($name);
+
+        return Role::whereRaw('LOWER(name) = ?', [strtolower($name)])->first()
+            ?? Role::whereRaw('LOWER(display_name) = ?', [strtolower($name)])->first();
     }
 }
