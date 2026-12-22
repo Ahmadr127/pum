@@ -13,6 +13,7 @@ use App\Http\Controllers\RoleController;
 use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\OrganizationTypeController;
 use App\Http\Controllers\OrganizationUnitController;
+use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\PumRequestController;
 use App\Http\Controllers\PumApprovalWorkflowController;
 use App\Http\Controllers\PumApprovalController;
@@ -164,11 +165,17 @@ Route::get('/auth/sso-callback', $ssoCallback)->middleware('web');
 Route::middleware('auth')->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+
+    // Profil + ubah password terpusat lewat main-sso (K2)
+    Route::get('/profile', [ProfileController::class, 'index'])->name('profile.index');
+    Route::put('/profile/password', [ProfileController::class, 'updatePassword'])->name('profile.password.update');
     
 
     // User Management routes
     Route::middleware('permission:manage_users')->group(function () {
         Route::resource('users', UserController::class);
+        Route::post('users/{user}/reset-password', [UserController::class, 'resetPassword'])
+            ->name('users.password.reset');
         Route::get('users-import', [UserImportController::class, 'showImportForm'])->name('users.import');
         Route::post('users-import', [UserImportController::class, 'import'])->name('users.import.process');
         Route::get('users-import/template', [UserImportController::class, 'downloadTemplate'])->name('users.import.template');

@@ -12,9 +12,15 @@ use Endroid\QrCode\Writer\PngWriter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
+use App\Services\SsoPasswordService;
 
 class UserController extends Controller
 {
+    public function __construct(protected SsoPasswordService $passwords)
+    {
+    }
+
     public function index(Request $request)
     {
         $query = User::with('role', 'organizationUnit');
@@ -74,7 +80,6 @@ class UserController extends Controller
             'name'      => 'required|string|max:255',
             'username'  => ['required', 'string', 'max:255', \Illuminate\Validation\Rule::unique('users', 'username')->ignore($trashedUser?->id)],
             'email'     => ['required', 'string', 'email', 'max:255', \Illuminate\Validation\Rule::unique('users', 'email')->ignore($trashedUser?->id)],
-            'password'  => 'required|string|confirmed',
             'role_id'   => 'required|exists:roles,id',
             'nik'       => ['nullable', 'string', 'max:30', \Illuminate\Validation\Rule::unique('users', 'nik')->ignore($trashedUser?->id)],
         ]);
@@ -83,11 +88,14 @@ class UserController extends Controller
             return redirect()->back()->withErrors($validator)->withInput();
         }
 
+        // Password TIDAK ditetapkan admin di sini (K2): SSO = source of truth
+        // password. Baris diberi hash acak yang tidak dapat dipakai login; admin
+        // menetapkan password awal lewat reset password SSO setelah akun tertaut.
         $data = [
             'name'     => $request->name,
             'username' => $request->username,
             'email'    => $request->email,
-            'password' => Hash::make($request->password),
+            'password' => Hash::make(Str::random(48)),
             'role_id'  => $request->role_id,
             'nik'      => $request->nik ?: null,
         ];
@@ -101,7 +109,7 @@ class UserController extends Controller
 
         User::create($data);
 
-        return redirect()->route('users.index')->with('success', 'User berhasil dibuat!');
+        return redirect()->route('users.index')->with('success', 'User berhasil dibuat! Password awal dapat direset dari halaman Edit setelah akun tertaut ke SSO (sso:sync).');
     }
 
     public function edit(User $user)
@@ -116,7 +124,6 @@ class UserController extends Controller
             'name'     => 'required|string|max:255',
             'username' => 'required|string|max:255|unique:users,username,' . $user->id,
             'email'    => 'required|string|email|max:255|unique:users,email,' . $user->id,
-            'password' => 'nullable|string|confirmed',
             'role_id'  => 'required|exists:roles,id',
             'nik'      => 'nullable|string|max:30|unique:users,nik,' . $user->id,
         ]);
@@ -125,6 +132,8 @@ class UserController extends Controller
             return redirect()->back()->withErrors($validator)->withInput();
         }
 
+        // Password TIDAK disunting di sini (K2). Perubahan password lewat SSO:
+        // user sendiri dari halaman Profil, admin lewat aksi reset password.
         $data = [
             'name'     => $request->name,
             'username' => $request->username,
@@ -133,13 +142,39 @@ class UserController extends Controller
             'nik'      => $request->nik ?: null,
         ];
 
-        if ($request->filled('password')) {
-            $data['password'] = Hash::make($request->password);
-        }
-
         $user->update($data);
 
         return redirect()->route('users.index')->with('success', 'User berhasil diperbarui!');
+    }
+
+    /**
+     * Reset password user oleh admin lewat SSO (tanpa password lama).
+     *
+     * Butuh flag `can_reset_passwords` aktif pada client di Main SSO.
+     */
+    public function resetPassword(Request $request, User $user)
+    {
+        $data = $request->validate([
+            'password' => ['required', 'string', 'min:8', 'confirmed'],
+        ], [
+            'password.required' => 'Password baru wajib diisi.',
+            'password.min' => 'Password baru minimal 8 karakter.',
+            'password.confirmed' => 'Konfirmasi password baru tidak sama.',
+        ]);
+
+        $result = $this->passwords->reset($user, $data['password']);
+
+        if (! $result['ok']) {
+            $errors = $result['errors'] ?? [];
+            if (empty($errors)) {
+                $errors = ['password' => [$result['message'] ?? 'Gagal reset password.']];
+            }
+
+            return back()->withErrors($errors)->withInput();
+        }
+
+        return redirect()->route('users.edit', $user)
+            ->with('success', 'Password berhasil direset di SSO.');
     }
 
     public function destroy(User $user)

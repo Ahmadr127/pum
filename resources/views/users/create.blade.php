@@ -12,6 +12,13 @@
             </a>
         </div>
 
+        <div class="mb-6 rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
+            <i class="fas fa-info-circle mr-1"></i>
+            <strong>Password tidak diisi di sini.</strong> Password dikelola di <strong>Main SSO</strong> (K2).
+            Setelah akun tertaut ke SSO (kolom <code class="font-mono">sso_id</code> terisi lewat
+            <code class="font-mono">sso:sync</code>), admin dapat menetapkan password awal dari halaman Edit User.
+        </div>
+
         <form action="{{ route('users.store') }}" method="POST">
             @csrf
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -50,21 +57,6 @@
                     @error('nik')
                         <p class="mt-1 text-sm text-red-600">{{ $message }}</p>
                     @enderror
-                </div>
-
-                <div>
-                    <label for="password" class="block text-sm font-medium text-gray-700">Password</label>
-                    <input type="password" name="password" id="password" required
-                           class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-green-500 focus:border-green-500 sm:text-sm">
-                    @error('password')
-                        <p class="mt-1 text-sm text-red-600">{{ $message }}</p>
-                    @enderror
-                </div>
-
-                <div>
-                    <label for="password_confirmation" class="block text-sm font-medium text-gray-700">Konfirmasi Password</label>
-                    <input type="password" name="password_confirmation" id="password_confirmation" required
-                           class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-green-500 focus:border-green-500 sm:text-sm">
                 </div>
 
                 <div class="md:col-span-2">
