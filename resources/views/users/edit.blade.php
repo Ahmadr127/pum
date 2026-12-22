@@ -17,10 +17,10 @@
                 <i class="fas fa-info-circle mr-1"></i>
                 <strong>Password dikelola di Main SSO.</strong> Tidak ada field password di form ini (K2).
                 @if($user->sso_id)
-                    Status SSO: <span class="font-semibold">tertaut (sso_id {{ $user->sso_id }})</span> — admin dapat
+                    Status SSO: <span class="font-semibold">tertaut (sso_id {{ $user->sso_id }})</span> Ã¢â‚¬â€ admin dapat
                     menetapkan password awal lewat kartu <em>Reset Password</em> di bawah.
                 @else
-                    Status SSO: <span class="font-semibold">belum tertaut</span> — jalankan
+                    Status SSO: <span class="font-semibold">belum tertaut</span> Ã¢â‚¬â€ jalankan
                     <code class="font-mono">php artisan sso:sync</code> agar <code class="font-mono">sso_id</code> terisi.
                 @endif
             </div>
@@ -117,7 +117,7 @@
                         <div>
                             <label for="reset_password" class="block text-sm font-medium text-gray-700">Password Baru</label>
                             <input type="password" name="password" id="reset_password" required autocomplete="new-password"
-                                   placeholder="Minimal 8 karakter"
+                                   placeholder="Minimal 6 karakter"
                                    class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-green-500 focus:border-green-500 sm:text-sm">
                             @error('password')
                                 <p class="mt-1 text-sm text-red-600">{{ $message }}</p>
