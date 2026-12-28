@@ -95,8 +95,8 @@ class PumReleaseController extends Controller
             'rejected' => $requests->where('release_status', 'rejected')->count(),
         ];
 
-        // Filter berdasarkan status release jika dipilih (kosong = semua status)
-        $statusFilter = $request->get('status');
+        // Filter berdasarkan status release (default: pending/menunggu, 'all' = semua status)
+        $statusFilter = $request->get('status') ?: 'pending';
         if (in_array($statusFilter, ['pending', 'approved', 'rejected'], true)) {
             $requests = $requests->where('release_status', $statusFilter)->values();
         }

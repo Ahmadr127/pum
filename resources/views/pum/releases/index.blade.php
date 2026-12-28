@@ -29,13 +29,14 @@
                         <input type="text" name="search" value="{{ request('search') }}" placeholder="Kode, nama pengaju..."
                                class="block w-full px-2 py-1.5 border border-gray-300 rounded text-sm">
                     </div>
+                    @php $selectedStatus = request('status') ?: 'pending'; @endphp
                     <div class="w-48">
                         <label class="block text-xs font-medium text-gray-600 mb-1">Status Release Anda</label>
                         <select name="status" onchange="this.form.submit()" class="block w-full px-2 py-1.5 border border-gray-300 rounded text-sm bg-white">
-                            <option value="">Semua Status</option>
-                            <option value="pending" {{ request('status') === 'pending' ? 'selected' : '' }}>Menunggu [{{ $summary['pending'] }}]</option>
-                            <option value="approved" {{ request('status') === 'approved' ? 'selected' : '' }}>Disetujui [{{ $summary['approved'] }}]</option>
-                            <option value="rejected" {{ request('status') === 'rejected' ? 'selected' : '' }}>Ditolak [{{ $summary['rejected'] }}]</option>
+                            <option value="all" {{ $selectedStatus === 'all' ? 'selected' : '' }}>Semua Status</option>
+                            <option value="pending" {{ $selectedStatus === 'pending' ? 'selected' : '' }}>Menunggu [{{ $summary['pending'] }}]</option>
+                            <option value="approved" {{ $selectedStatus === 'approved' ? 'selected' : '' }}>Disetujui [{{ $summary['approved'] }}]</option>
+                            <option value="rejected" {{ $selectedStatus === 'rejected' ? 'selected' : '' }}>Ditolak [{{ $summary['rejected'] }}]</option>
                         </select>
                     </div>
                     <div class="flex items-center gap-2">
