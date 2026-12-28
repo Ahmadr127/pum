@@ -29,6 +29,15 @@
                         <input type="text" name="search" value="{{ request('search') }}" placeholder="Kode, nama pengaju..."
                                class="block w-full px-2 py-1.5 border border-gray-300 rounded text-sm">
                     </div>
+                    <div class="w-48">
+                        <label class="block text-xs font-medium text-gray-600 mb-1">Status Release Anda</label>
+                        <select name="status" onchange="this.form.submit()" class="block w-full px-2 py-1.5 border border-gray-300 rounded text-sm bg-white">
+                            <option value="">Semua Status</option>
+                            <option value="pending" {{ request('status') === 'pending' ? 'selected' : '' }}>Menunggu [{{ $summary['pending'] }}]</option>
+                            <option value="approved" {{ request('status') === 'approved' ? 'selected' : '' }}>Disetujui [{{ $summary['approved'] }}]</option>
+                            <option value="rejected" {{ request('status') === 'rejected' ? 'selected' : '' }}>Ditolak [{{ $summary['rejected'] }}]</option>
+                        </select>
+                    </div>
                     <div class="flex items-center gap-2">
                         <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-1.5 px-3 rounded text-sm">
                             <i class="fas fa-search mr-1"></i> Cari
@@ -53,7 +62,7 @@
                     <i class="fas fa-clock text-blue-500 mr-1"></i> Menunggu [{{ $summary['pending'] }}]
                 </span>
                 <span class="inline-flex items-center">
-                    <i class="fas fa-check-circle text-green-500 mr-1"></i> Selesai/Terpenuhi [{{ $summary['fulfilled'] + $summary['approved'] }}]
+                    <i class="fas fa-check-circle text-green-500 mr-1"></i> Selesai/Terpenuhi [{{ $summary['approved'] }}]
                 </span>
 
             </div>
@@ -88,21 +97,14 @@
                         @include('pum.requests.columns.progress', ['request' => $request])
                         
                         <td class="px-3 py-2 whitespace-nowrap text-center">
-                            @php
-                                $userApproval = $request->approvals->where('approver_id', auth()->id())->first();
-                                $hasActioned = $userApproval && in_array($userApproval->status, ['approved', 'rejected']);
-                            @endphp
-
-                            @if($hasActioned)
-                                @if($userApproval->status === 'approved')
-                                    <span class="inline-flex items-center px-2 py-1 bg-green-100 text-green-800 rounded-full text-xs font-medium border border-green-200">
-                                        <i class="fas fa-check-circle mr-1"></i> Disetujui
-                                    </span>
-                                @else
-                                    <span class="inline-flex items-center px-2 py-1 bg-red-100 text-red-800 rounded-full text-xs font-medium border border-red-200">
-                                        <i class="fas fa-times-circle mr-1"></i> Ditolak
-                                    </span>
-                                @endif
+                            @if($request->release_status === 'approved')
+                                <span class="inline-flex items-center px-2 py-1 bg-green-100 text-green-800 rounded-full text-xs font-medium border border-green-200">
+                                    <i class="fas fa-check-circle mr-1"></i> Disetujui
+                                </span>
+                            @elseif($request->release_status === 'rejected')
+                                <span class="inline-flex items-center px-2 py-1 bg-red-100 text-red-800 rounded-full text-xs font-medium border border-red-200">
+                                    <i class="fas fa-times-circle mr-1"></i> Ditolak
+                                </span>
                             @elseif($request->canBeApprovedBy(auth()->user()))
                                 <span class="inline-flex items-center px-2 py-1 bg-yellow-100 text-yellow-800 rounded-full text-xs font-medium border border-yellow-200">
                                     <i class="fas fa-clock mr-1"></i> Menunggu Release Anda

@@ -26,7 +26,11 @@ class PumReleaseController extends Controller
             ->whereHas('approvals', function ($q) use ($user) {
                 $q->whereHas('step', function ($sq) {
                     $sq->where('type', \App\Models\PumApprovalStep::TYPE_RELEASE);
-                })->where('status', 'pending');
+                })->where(function ($subQ) use ($user) {
+                    // Approval release yang masih pending atau sudah di-action oleh user ini
+                    $subQ->where('status', 'pending')
+                         ->orWhere('approver_id', $user->id);
+                });
             });
 
         // Apply filters
@@ -51,41 +55,51 @@ class PumReleaseController extends Controller
         Log::debug('[PumRelease] user=' . $user->id . ' allRequests=' . $allRequests->count());
 
         $requests = $allRequests->filter(function ($pumRequest) use ($user) {
-            $currentApproval = $pumRequest->getCurrentApproval();
-            
             // Include if current step is a release step and user can action it
-            $isCurrentReleaseStep = $currentApproval 
-                && $currentApproval->step
-                && $currentApproval->step->type === \App\Models\PumApprovalStep::TYPE_RELEASE
-                && $pumRequest->canBeApprovedBy($user);
-            
+            $isCurrentReleaseStep = false;
+            if (in_array($pumRequest->status, [PumRequest::STATUS_PENDING, PumRequest::STATUS_APPROVED], true)) {
+                $currentApproval = $pumRequest->getCurrentApproval();
+                $isCurrentReleaseStep = $currentApproval
+                    && $currentApproval->step
+                    && $currentApproval->step->type === \App\Models\PumApprovalStep::TYPE_RELEASE
+                    && $pumRequest->canBeApprovedBy($user);
+            }
+
             // Include if user has already actioned a release step on this request
             // Use (int) cast to avoid === strict type mismatch (DB string vs PHP int)
-            $hasActionedRelease = $pumRequest->approvals->contains(function ($approval) use ($user) {
-                return (int) $approval->approver_id === (int) $user->id
-                    && in_array($approval->status, ['approved', 'rejected'])
-                    && $approval->step
-                    && $approval->step->type === \App\Models\PumApprovalStep::TYPE_RELEASE;
-            });
-            
-            return $isCurrentReleaseStep || $hasActionedRelease;
-        });
-        
-        Log::debug('[PumRelease] filtered=' . $requests->count() . ' ids=' . $requests->pluck('id')->join(','));
-        $requests->each(function($r) use ($user) {
-            $currentApproval = $r->getCurrentApproval();
-            $currentStepType = $currentApproval?->step?->type ?? 'null';
-            $hasActioned = $r->approvals->contains(fn($a) => $a->approver_id === $user->id && $a->step?->type === \App\Models\PumApprovalStep::TYPE_RELEASE);
-            Log::debug('[PumRelease] req#' . $r->id . ' status=' . $r->status . ' currentStep=' . $currentStepType . ' hasActioned=' . ($hasActioned ? 'yes' : 'no'));
-        });
+            $myReleaseAction = $pumRequest->approvals
+                ->filter(function ($approval) use ($user) {
+                    return (int) $approval->approver_id === (int) $user->id
+                        && in_array($approval->status, ['approved', 'rejected'])
+                        && $approval->step
+                        && $approval->step->type === \App\Models\PumApprovalStep::TYPE_RELEASE;
+                })
+                ->last();
 
+            if (!$isCurrentReleaseStep && !$myReleaseAction) {
+                return false;
+            }
+
+            // Status release menurut user: pending (menunggu), approved (disetujui), rejected (ditolak)
+            $pumRequest->release_status = $isCurrentReleaseStep ? 'pending' : $myReleaseAction->status;
+
+            return true;
+        })->values();
+
+        Log::debug('[PumRelease] filtered=' . $requests->count() . ' ids=' . $requests->pluck('id')->join(','));
+
+        // Summary dihitung dari seluruh request yang eligible (sebelum filter status)
         $summary = [
-            'new' => $requests->where('status', 'new')->count(),
-            'pending' => $requests->where('status', 'pending')->count(),
-            'approved' => $requests->where('status', 'approved')->count(),
-            'rejected' => $requests->where('status', 'rejected')->count(),
-            'fulfilled' => $requests->where('status', 'fulfilled')->count(),
+            'pending' => $requests->where('release_status', 'pending')->count(),
+            'approved' => $requests->where('release_status', 'approved')->count(),
+            'rejected' => $requests->where('release_status', 'rejected')->count(),
         ];
+
+        // Filter berdasarkan status release jika dipilih (kosong = semua status)
+        $statusFilter = $request->get('status');
+        if (in_array($statusFilter, ['pending', 'approved', 'rejected'], true)) {
+            $requests = $requests->where('release_status', $statusFilter)->values();
+        }
 
         $page = $request->get('page', 1);
         $perPage = 15;
